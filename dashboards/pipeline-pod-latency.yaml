@@ -1,0 +1,1304 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tekton-pod-latency-monitoring
+  namespace: openshift-config-managed
+  labels:
+    console.openshift.io/dashboard: "true"
+data:
+  tekton-pod-latency.json: |
+    {
+      "schemaVersion": 30,
+      "title": "Tekton Pipeline Pod Latency",
+      "templating": {
+        "list": [
+          {
+            "name": "namespace",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(kube_pod_labels{label_tekton_dev_pipeline_run!=\"\"}, namespace)",
+            "definition": "label_values(kube_pod_labels{label_tekton_dev_pipeline_run!=\"\"}, namespace)",
+            "label": "Namespace",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1
+          },
+          {
+            "name": "pipeline",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline!=\"\"}, label_tekton_dev_pipeline)",
+            "definition": "label_values(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline!=\"\"}, label_tekton_dev_pipeline)",
+            "label": "Pipeline",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1
+          },
+          {
+            "name": "pipelinerun",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\"}[$__interval]), label_tekton_dev_pipeline_run)",
+            "definition": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\"}[$__interval]), label_tekton_dev_pipeline_run)",
+            "label": "PipelineRun",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1
+          },
+          {
+            "name": "pod",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__interval]), pod)",
+            "definition": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__interval]), pod)",
+            "label": "Pod (optional, per-pod table)",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1,
+            "includeAll": true
+          },
+          {
+            "name": "threshold",
+            "type": "interval",
+            "label": "Over-threshold limit (seconds)",
+            "hide": 0,
+            "query": "30,60,120,300",
+            "options": [
+              {
+                "text": "30",
+                "value": "30",
+                "selected": false
+              },
+              {
+                "text": "60",
+                "value": "60",
+                "selected": true
+              },
+              {
+                "text": "120",
+                "value": "120",
+                "selected": false
+              },
+              {
+                "text": "300",
+                "value": "300",
+                "selected": false
+              }
+            ]
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "row",
+          "title": "S · PipelineRun summary (60 s samples, ±2 min)",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 2,
+          "type": "singlestat",
+          "title": "[S1] Pods",
+          "description": "[S1] Pods of the selected PipelineRun seen in the selected range (including deleted pods and pods that never started). Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s1-pods.",
+          "span": 3,
+          "format": "short",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "singlestat",
+          "title": "[S2] Pod span",
+          "description": "[S2] Latest estimated pod end minus earliest estimated pod creation, over pods that started. Approximates the PipelineRun wall time; it excludes the time the Tekton controller spends before creating the first pod. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s2-pod-span.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) + (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) - min(((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 4,
+          "type": "singlestat",
+          "title": "[S3] Overhead pod time",
+          "description": "[S3] Sum over the run pods of the time spent in phase Pending (scheduling, image pulls, init containers, container creation), before the step containers run. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s3-overhead-pod-time.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 5,
+          "type": "singlestat",
+          "title": "[S4] Overhead %",
+          "description": "[S4] Pending time divided by Pending plus Running time, summed over the run pods. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s4-overhead-percent.",
+          "span": 3,
+          "format": "percentunit",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / ((sum((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) + sum((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))) > 0)"
+            }
+          ],
+          "decimals": 1
+        },
+        {
+          "id": 6,
+          "type": "singlestat",
+          "title": "[S5] Unschedulable pod time",
+          "description": "[S5] Sum over the run pods of the time the scheduler reported the pod as unschedulable (waiting for node resources). Empty means no pod was unschedulable (read as 0). Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s5-unschedulable-pod-time.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 7,
+          "type": "singlestat",
+          "title": "[S6] Worst pod overhead",
+          "description": "[S6] Longest Pending time of a single pod of the run. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s6-worst-pod-overhead.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 8,
+          "type": "singlestat",
+          "title": "[S7] Pods over threshold",
+          "description": "[S7] Number of run pods whose Pending time exceeds the threshold selected above. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s7-pods-over-threshold.",
+          "span": 3,
+          "format": "short",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) > $threshold) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or vector(0)"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "singlestat",
+          "title": "[S8] Median init",
+          "description": "[S8] Median time between pod scheduling and the end of the init containers (image pulls of the init containers, entrypoint copy, workspace preparation). Exact timestamps exported by kube-state-metrics, only for pods sampled at least once; pods are selected by sampled series. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s8-median-init.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "quantile(0.5, clamp_min((max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range]))), 0) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 10,
+          "type": "singlestat",
+          "title": "[S9] Median step start",
+          "description": "[S9] Median time between the end of the init containers and the start of the first step container (step image pull and container creation). Exact timestamps exported by kube-state-metrics, only for pods sampled at least once; pods are selected by sampled series. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s9-median-step-start.",
+          "span": 3,
+          "format": "s",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "quantile(0.5, clamp_min((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))), 0) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])))"
+            }
+          ],
+          "decimals": 0
+        },
+        {
+          "id": 11,
+          "type": "grafana-piechart-panel",
+          "title": "[S10] Pod time by phase (minutes)",
+          "description": "[S10] Total time of the run pods in each phase, in minutes: waiting for gating or queues (Kueue, other), unschedulable (waiting for node resources), init containers, step start (step image pull and container creation), and running steps. Bars are sorted by length (the console scales every bar to the first one). A phase with no time has no bar (no Unschedulable bar means 0). Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s10-pod-time-by-phase-minutes.",
+          "span": 12,
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sort_desc(label_replace(sum(clamp_min((clamp_min((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) - ((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))), 0) or (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) - ((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range]))) or (clamp_min((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) - ((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))), 0) or (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * 0), 0) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / 60, \"phase\", \"Other wait (gating/queue)\", \"\", \"\") or label_replace(sum((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / 60, \"phase\", \"Unschedulable\", \"\", \"\") or label_replace(sum(clamp_min((max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range]))), 0) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / 60, \"phase\", \"Init\", \"\", \"\") or label_replace(sum(clamp_min((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))), 0) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / 60, \"phase\", \"Step start\", \"\", \"\") or label_replace(sum((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range]))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) / 60, \"phase\", \"Run\", \"\", \"\"))",
+              "legendFormat": "{{phase}}"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "graph",
+          "title": "[S11] Run pods by state",
+          "description": "[S11] Number of pods of the selected PipelineRun in each state over time (Pending, Running, Unschedulable). Follows the console time range. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#s11-run-pods-by-state.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count((kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"} == 1) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}) or vector(0)",
+              "legendFormat": "Pending"
+            },
+            {
+              "refId": "B",
+              "expr": "count((kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"} == 1) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}) or vector(0)",
+              "legendFormat": "Running"
+            },
+            {
+              "refId": "C",
+              "expr": "count((kube_pod_status_unschedulable{namespace=\"$namespace\"} == 1) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}) or vector(0)",
+              "legendFormat": "Unschedulable"
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "type": "row",
+          "title": "P · Pods of the PipelineRun (60 s samples, ±2 min)",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 14,
+          "type": "table",
+          "title": "[P1] Pods of the PipelineRun",
+          "description": "[P1] One row per pod of the selected PipelineRun, including pods that never started. Overhead = Pending time; Scheduling = Pending time before the pod was scheduled; Unschedulable = time the scheduler reported no fitting node; Init and Step start from exact kube-state-metrics timestamps (empty for pods never started); Other wait = scheduling time not explained by unschedulable (gating, queues). Evaluated at now over the selected range, which must contain the whole run. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#p1-pods-of-the-pipelinerun.",
+          "span": 12,
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "B",
+              "expr": "((clamp_min((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) - ((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))), 0) or (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))))) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "C",
+              "expr": "((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range]))) or on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])) * 0) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "D",
+              "expr": "(clamp_min((max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range]))), 0)) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "E",
+              "expr": "(clamp_min((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))), 0)) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "F",
+              "expr": "((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "G",
+              "expr": "(((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) / (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) + (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) > 0))) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "H",
+              "expr": "(clamp_min((clamp_min((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) - ((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))), 0) or (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) - ((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range]))) or (clamp_min((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) - ((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))), 0) or (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * 0), 0)) * on(namespace, pod) group_left(task, node) max by (namespace, pod, task, node) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", pod=~\"$pod\"}[$__range]), \"task\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\") * on(namespace, pod) group_left(node) (max by (namespace, pod, node) (max_over_time(kube_pod_info{namespace=\"$namespace\", node!=\"\"}[$__range]) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))) or on(namespace, pod) label_replace(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range])), \"node\", \"-\", \"\", \"\")))",
+              "format": "table",
+              "instant": true
+            }
+          ],
+          "styles": [
+            {
+              "alias": "Pod",
+              "pattern": "pod",
+              "type": "string"
+            },
+            {
+              "alias": "Task",
+              "pattern": "task",
+              "type": "string"
+            },
+            {
+              "alias": "Node",
+              "pattern": "node",
+              "type": "string"
+            },
+            {
+              "alias": "Overhead",
+              "pattern": "Value #A",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Scheduling",
+              "pattern": "Value #B",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Unschedulable",
+              "pattern": "Value #C",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Init",
+              "pattern": "Value #D",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Step start",
+              "pattern": "Value #E",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Run",
+              "pattern": "Value #F",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Overhead %",
+              "pattern": "Value #G",
+              "unit": "percentunit",
+              "decimals": 1,
+              "type": "number"
+            },
+            {
+              "alias": "Other wait (gating/queue)",
+              "pattern": "Value #H",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "type": "row",
+          "title": "C · Cluster context during the run",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 16,
+          "type": "graph",
+          "title": "[C1] Scheduler pending pods by queue",
+          "description": "[C1] Pods waiting in the kube-scheduler queues (active, backoff, unschedulable, gated), cluster-wide. See doc/pipeline-pod-latency.md#c1-scheduler-pending-pods-by-queue.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (queue) (scheduler_pending_pods)",
+              "legendFormat": "{{queue}}"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "type": "graph",
+          "title": "[C2] Schedule attempts per minute by result",
+          "description": "[C2] kube-scheduler scheduling attempts per minute by result (scheduled, unschedulable, error), cluster-wide. Many 'unschedulable' results mean pods are waiting for node resources. See doc/pipeline-pod-latency.md#c2-schedule-attempts-per-minute-by-result.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (result) (rate(scheduler_schedule_attempts_total[5m])) * 60",
+              "legendFormat": "{{result}}"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "type": "graph",
+          "title": "[C3] Scheduler pod scheduling SLI p95 (s)",
+          "description": "[C3] 95th percentile of the time from the first scheduling attempt of a pod to its binding to a node, cluster-wide. It includes the retries while the pod is unschedulable, so high values usually mean a lack of capacity (see C1, C2), not a slow scheduler; time behind scheduling gates (Kueue) is not included. See doc/pipeline-pod-latency.md#c3-scheduler-pod-scheduling-sli-p95-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_pod_scheduling_sli_duration_seconds_bucket[$__interval])))",
+              "legendFormat": "p95"
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "type": "graph",
+          "title": "[C4] Image pull p95 on run nodes (s)",
+          "description": "[C4] 95th percentile of image pull duration on the nodes where the selected PipelineRun ran. Per-pod pull time is not available: infer it from init and step start. Nodes are taken from the pods of the run that still exist at each point in time. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#c4-image-pull-p95-on-run-nodes-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (le, node) (rate(kubelet_image_pull_duration_seconds_bucket[$__interval]))) and on(node) max by (node) (kube_pod_info{namespace=\"$namespace\", node!=\"\"} * on(namespace, pod) group_left() max by (namespace, pod) (kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}))",
+              "legendFormat": "{{node}}"
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "type": "graph",
+          "title": "[C5] Kubelet pod start p95 on run nodes (s)",
+          "description": "[C5] 95th percentile of kubelet pod start duration on the nodes where the run ran: SLI (excludes image pulls) and total (includes image pulls). Run nodes come from sampled pods. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#c5-kubelet-pod-start-p95-on-run-nodes-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (le, node) (rate(kubelet_pod_start_sli_duration_seconds_bucket[$__interval]))) and on(node) max by (node) (kube_pod_info{namespace=\"$namespace\", node!=\"\"} * on(namespace, pod) group_left() max by (namespace, pod) (kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}))",
+              "legendFormat": "SLI {{node}}"
+            },
+            {
+              "refId": "B",
+              "expr": "histogram_quantile(0.95, sum by (le, node) (rate(kubelet_pod_start_total_duration_seconds_bucket[$__interval]))) and on(node) max by (node) (kube_pod_info{namespace=\"$namespace\", node!=\"\"} * on(namespace, pod) group_left() max by (namespace, pod) (kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}))",
+              "legendFormat": "Total {{node}}"
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "type": "graph",
+          "title": "[C6] Cluster CPU requested vs allocatable (cores)",
+          "description": "[C6] CPU requested by Pending and Running pods compared with the allocatable CPU of all nodes. Requested close to allocatable explains unschedulable pods. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#c6-cluster-cpu-requested-vs-allocatable-cores.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)",
+              "legendFormat": "Requested"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})",
+              "legendFormat": "Allocatable"
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "type": "graph",
+          "title": "[C7] Cluster memory requested vs allocatable",
+          "description": "[C7] Memory requested by Pending and Running pods compared with the allocatable memory of all nodes. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#c7-cluster-memory-requested-vs-allocatable.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "bytes"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(namespace_memory:kube_pod_container_resource_requests:sum)",
+              "legendFormat": "Requested"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})",
+              "legendFormat": "Allocatable"
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "type": "graph",
+          "title": "[C8] CPU requested % per run node",
+          "description": "[C8] CPU requested by Pending and Running pods divided by the allocatable CPU, on the nodes where the run ran. Run nodes come from sampled pods. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#c8-cpu-requested-percent-per-run-node.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (node) (kube_pod_container_resource_requests{resource=\"cpu\", node!=\"\"} and on(namespace, pod) (kube_pod_status_phase{phase=~\"Pending|Running\"} == 1)) / sum by (node) (kube_node_status_allocatable{resource=\"cpu\"}) and on(node) max by (node) (kube_pod_info{namespace=\"$namespace\", node!=\"\"} * on(namespace, pod) group_left() max by (namespace, pod) (kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}))",
+              "legendFormat": "{{node}}"
+            }
+          ]
+        },
+        {
+          "id": 24,
+          "type": "row",
+          "title": "D · Pod detail (60 s samples, ±2 min)",
+          "showTitle": true,
+          "collapse": true
+        },
+        {
+          "id": 25,
+          "type": "graph",
+          "title": "[D1] Waiting reasons of the run containers",
+          "description": "[D1] Number of containers of the selected run (filtered by the Pod variable) that were in each waiting reason at some point of each graph interval (ContainerCreating, PodInitializing, ImagePullBackOff, ...), so short waits are not lost on long ranges. Pods never scheduled have no containers yet and do not appear (see Unschedulable). Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#d1-waiting-reasons-of-the-run-containers.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (reason) ((max by (namespace, pod, container, reason) (max_over_time(kube_pod_container_status_waiting_reason{namespace=\"$namespace\", pod=~\"$pod\"}[$__interval])) == 1) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__interval])))",
+              "legendFormat": "{{reason}}"
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "type": "table",
+          "title": "[D2] Containers of the run pods",
+          "description": "[D2] Per container: seconds from pod scheduling to container start, seconds from the end of the init containers to container start, and restart count. Evaluated at now over the selected range. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#d2-containers-of-the-run-pods.",
+          "span": 12,
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(max by (namespace, pod, container) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) - on(namespace, pod) group_left() (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range])))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "B",
+              "expr": "(max by (namespace, pod, container) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) - on(namespace, pod) group_left() (max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range])))) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "C",
+              "expr": "max by (namespace, pod, container) (max_over_time(kube_pod_container_status_restarts_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) and on(namespace, pod) max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\"}[$__range]))",
+              "format": "table",
+              "instant": true
+            }
+          ],
+          "styles": [
+            {
+              "alias": "Pod",
+              "pattern": "pod",
+              "type": "string"
+            },
+            {
+              "alias": "Container",
+              "pattern": "container",
+              "type": "string"
+            },
+            {
+              "alias": "Started after scheduling",
+              "pattern": "Value #A",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Started after init",
+              "pattern": "Value #B",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Restarts",
+              "pattern": "Value #C",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "type": "row",
+          "title": "V · Pipeline view: PipelineRuns of the selected pipeline (60 s samples, ±2 min)",
+          "showTitle": true,
+          "collapse": true
+        },
+        {
+          "id": 28,
+          "type": "table",
+          "title": "[V1] PipelineRuns of the selected pipeline",
+          "description": "[V1] One row per PipelineRun of the selected pipeline in the selected range, aggregated over its pods. Evaluated at now over the selected range: use a range containing the runs you want to compare. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#v1-pipelineruns-of-the-selected-pipeline.",
+          "span": 12,
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count by (pipelinerun) (max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "B",
+              "expr": "max by (pipelinerun) (((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) + (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) - min by (pipelinerun) (((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "C",
+              "expr": "sum by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "D",
+              "expr": "sum by (pipelinerun) (((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) or count by (pipelinerun) (max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) * 0",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "E",
+              "expr": "sum by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "F",
+              "expr": "sum by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) / ((sum by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) + sum by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))) > 0)",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "G",
+              "expr": "max by (pipelinerun) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "H",
+              "expr": "count by (pipelinerun) ((((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) > $threshold)) * on(namespace, pod) group_left(pipelinerun) max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) or count by (pipelinerun) (max by (namespace, pod, pipelinerun) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline=\"$pipeline\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipelinerun\", \"$1\", \"label_tekton_dev_pipeline_run\", \"(.*)\"))) * 0",
+              "format": "table",
+              "instant": true
+            }
+          ],
+          "styles": [
+            {
+              "alias": "PipelineRun",
+              "pattern": "pipelinerun",
+              "type": "string"
+            },
+            {
+              "alias": "Pods",
+              "pattern": "Value #A",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Pod span",
+              "pattern": "Value #B",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Overhead",
+              "pattern": "Value #C",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Unschedulable",
+              "pattern": "Value #D",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Run",
+              "pattern": "Value #E",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Overhead %",
+              "pattern": "Value #F",
+              "unit": "percentunit",
+              "decimals": 1,
+              "type": "number"
+            },
+            {
+              "alias": "Max pod overhead",
+              "pattern": "Value #G",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Pods over threshold",
+              "pattern": "Value #H",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "type": "row",
+          "title": "N · Namespace view: pipelines in the selected namespace (60 s samples, ±2 min)",
+          "showTitle": true,
+          "collapse": true
+        },
+        {
+          "id": 30,
+          "type": "table",
+          "title": "[N1] Pipelines of the selected namespace",
+          "description": "[N1] One row per pipeline in the selected namespace over the selected range, aggregated over all the PipelineRun pods. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#n1-pipelines-of-the-selected-namespace.",
+          "span": 12,
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count by (pipeline) (group by (namespace, pipeline, label_tekton_dev_pipeline_run) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "B",
+              "expr": "count by (pipeline) (max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "C",
+              "expr": "sum by (pipeline) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "D",
+              "expr": "sum by (pipeline) (((60 * sum by (namespace, pod) (count_over_time(kube_pod_status_unschedulable{namespace=\"$namespace\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) or count by (pipeline) (max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) * 0",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "E",
+              "expr": "sum by (pipeline) ((clamp_min((max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_scheduled_time{namespace=\"$namespace\"}[$__range]))), 0)) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "F",
+              "expr": "sum by (pipeline) ((clamp_min((min by (namespace, pod) (last_over_time(kube_pod_container_state_started{namespace=\"$namespace\"}[$__range]))) - (max by (namespace, pod) (last_over_time(kube_pod_status_initialized_time{namespace=\"$namespace\"}[$__range]))), 0)) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "G",
+              "expr": "sum by (pipeline) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "H",
+              "expr": "sum by (pipeline) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) / ((sum by (pipeline) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) + sum by (pipeline) (((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Running\"}[$__range])))) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\")))) > 0)",
+              "format": "table",
+              "instant": true
+            },
+            {
+              "refId": "I",
+              "expr": "count by (pipeline) ((((60 * sum by (namespace, pod) (sum_over_time(kube_pod_status_phase{namespace=\"$namespace\", phase=\"Pending\"}[$__range]))) > $threshold)) * on(namespace, pod) group_left(pipeline) max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) or count by (pipeline) (max by (namespace, pod, pipeline) (label_replace(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__range]), \"pipeline\", \"$1\", \"label_tekton_dev_pipeline\", \"(.*)\"))) * 0",
+              "format": "table",
+              "instant": true
+            }
+          ],
+          "styles": [
+            {
+              "alias": "Pipeline",
+              "pattern": "pipeline",
+              "type": "string"
+            },
+            {
+              "alias": "PipelineRuns",
+              "pattern": "Value #A",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Pods",
+              "pattern": "Value #B",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Overhead",
+              "pattern": "Value #C",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Unschedulable",
+              "pattern": "Value #D",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Init",
+              "pattern": "Value #E",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Step start",
+              "pattern": "Value #F",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Run",
+              "pattern": "Value #G",
+              "unit": "s",
+              "decimals": 0,
+              "type": "number"
+            },
+            {
+              "alias": "Overhead %",
+              "pattern": "Value #H",
+              "unit": "percentunit",
+              "decimals": 1,
+              "type": "number"
+            },
+            {
+              "alias": "Pods over threshold",
+              "pattern": "Value #I",
+              "unit": "short",
+              "decimals": 0,
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "type": "row",
+          "title": "T · Tekton health",
+          "showTitle": true,
+          "collapse": true
+        },
+        {
+          "id": 32,
+          "type": "graph",
+          "title": "[T1] Running PipelineRuns and TaskRuns",
+          "description": "[T1] PipelineRuns and TaskRuns currently running, as reported by the Tekton controller (max over HA replicas). See doc/pipeline-pod-latency.md#t1-running-pipelineruns-and-taskruns.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(tekton_pipelines_controller_running_pipelineruns)",
+              "legendFormat": "PipelineRuns"
+            },
+            {
+              "refId": "B",
+              "expr": "max(tekton_pipelines_controller_running_taskruns)",
+              "legendFormat": "TaskRuns"
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "type": "graph",
+          "title": "[T2] Runs waiting on resolution",
+          "description": "[T2] PipelineRuns and TaskRuns waiting for the resolvers (git, bundles, hub, cluster) to fetch their definition. A sustained value points at a slow or failing resolver. See doc/pipeline-pod-latency.md#t2-runs-waiting-on-resolution.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(tekton_pipelines_controller_running_pipelineruns_waiting_on_pipeline_resolution)",
+              "legendFormat": "PipelineRuns on pipeline resolution"
+            },
+            {
+              "refId": "B",
+              "expr": "max(tekton_pipelines_controller_running_pipelineruns_waiting_on_task_resolution)",
+              "legendFormat": "PipelineRuns on task resolution"
+            },
+            {
+              "refId": "C",
+              "expr": "max(tekton_pipelines_controller_running_taskruns_waiting_on_task_resolution_count)",
+              "legendFormat": "TaskRuns on task resolution"
+            }
+          ]
+        },
+        {
+          "id": 34,
+          "type": "graph",
+          "title": "[T3] TaskRuns throttled",
+          "description": "[T3] TaskRuns held back by the Tekton controller because of node pressure or namespace quota. The metric exists only while a TaskRun is throttled: empty otherwise. See doc/pipeline-pod-latency.md#t3-taskruns-throttled.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(tekton_pipelines_controller_running_taskruns_throttled_by_node)",
+              "legendFormat": "By node"
+            },
+            {
+              "refId": "B",
+              "expr": "max(tekton_pipelines_controller_running_taskruns_throttled_by_quota)",
+              "legendFormat": "By quota"
+            }
+          ]
+        },
+        {
+          "id": 35,
+          "type": "graph",
+          "title": "[T4] Controller work queue depth",
+          "description": "[T4] Depth of the Tekton controller work queues (knative kn_workqueue_depth, exported since the OpenShift Pipelines operator upgrade of 2026-12-03). Empty if the metric is not scraped. See doc/pipeline-pod-latency.md#t4-controller-work-queue-depth.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(max by (name) (kn_workqueue_depth{job=\"tekton-pipelines-controller\"}), \"name\", \"$1$2\", \"name\", \".*pkg\\\\.reconciler\\\\.(.*)\\\\.Reconciler(.*)\")",
+              "legendFormat": "{{name}}"
+            }
+          ]
+        },
+        {
+          "id": 36,
+          "type": "graph",
+          "title": "[T5] Controller work queue latency p95 (s)",
+          "description": "[T5] 95th percentile of the time items wait in the Tekton controller work queues before being processed (knative kn_workqueue_queue_duration_seconds). Empty if the metric is not scraped. See doc/pipeline-pod-latency.md#t5-controller-work-queue-latency-p95-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(histogram_quantile(0.95, sum by (le, name) (rate(kn_workqueue_queue_duration_seconds_bucket{job=\"tekton-pipelines-controller\"}[$__interval]))), \"name\", \"$1$2\", \"name\", \".*pkg\\\\.reconciler\\\\.(.*)\\\\.Reconciler(.*)\")",
+              "legendFormat": "{{name}}"
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "type": "graph",
+          "title": "[T6] Controller reconcile latency p95 (s)",
+          "description": "[T6] 95th percentile of the time the Tekton controller spends processing one work queue item, i.e. one reconcile (knative kn_workqueue_process_duration_seconds, in seconds). Empty if the metric is not scraped. See doc/pipeline-pod-latency.md#t6-controller-reconcile-latency-p95-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "label_replace(histogram_quantile(0.95, sum by (le, name) (rate(kn_workqueue_process_duration_seconds_bucket{job=\"tekton-pipelines-controller\"}[$__interval]))), \"name\", \"$1$2\", \"name\", \".*pkg\\\\.reconciler\\\\.(.*)\\\\.Reconciler(.*)\")",
+              "legendFormat": "{{name}}"
+            }
+          ]
+        },
+        {
+          "id": 38,
+          "type": "graph",
+          "title": "[T7] Webhook request latency p95 (s)",
+          "description": "[T7] 95th percentile of the Tekton webhook admission handler duration (knative kn_webhook_handler_duration_seconds, in seconds). Empty if the metric is not scraped. See doc/pipeline-pod-latency.md#t7-webhook-request-latency-p95-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(kn_webhook_handler_duration_seconds_bucket{job=\"tekton-pipelines-webhook\"}[$__interval])))",
+              "legendFormat": "p95"
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "type": "graph",
+          "title": "[T8] Tekton pod restarts",
+          "description": "[T8] Container restarts of the Tekton controller, webhook and resolver pods in openshift-pipelines, summed by deployment (rollouts and replicas aggregated). See doc/pipeline-pod-latency.md#t8-tekton-pod-restarts.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (deployment) (label_replace(increase(kube_pod_container_status_restarts_total{namespace=\"openshift-pipelines\", pod=~\"tekton-pipelines-.*\"}[$__interval]), \"deployment\", \"$1\", \"pod\", \"(.+)-[a-z0-9]+-[a-z0-9]+\"))",
+              "legendFormat": "{{deployment}}"
+            }
+          ]
+        },
+        {
+          "id": 40,
+          "type": "graph",
+          "title": "[T9] Tekton pod CPU (cores)",
+          "description": "[T9] CPU usage of the Tekton controller, webhook and resolver pods in openshift-pipelines, summed over the replicas of each deployment. See doc/pipeline-pod-latency.md#t9-tekton-pod-cpu-cores.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (deployment) (label_replace(rate(container_cpu_usage_seconds_total{namespace=\"openshift-pipelines\", pod=~\"tekton-pipelines-.*\", container!=\"\"}[5m]), \"deployment\", \"$1\", \"pod\", \"(.+)-[a-z0-9]+-[a-z0-9]+\"))",
+              "legendFormat": "{{deployment}}"
+            }
+          ]
+        },
+        {
+          "id": 41,
+          "type": "graph",
+          "title": "[T10] Tekton pod memory",
+          "description": "[T10] Working-set memory of the Tekton controller, webhook and resolver pods in openshift-pipelines, summed over the replicas of each deployment. See doc/pipeline-pod-latency.md#t10-tekton-pod-memory.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "bytes"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (deployment) (label_replace(container_memory_working_set_bytes{namespace=\"openshift-pipelines\", pod=~\"tekton-pipelines-.*\", container!=\"\"}, \"deployment\", \"$1\", \"pod\", \"(.+)-[a-z0-9]+-[a-z0-9]+\"))",
+              "legendFormat": "{{deployment}}"
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "type": "row",
+          "title": "K · Kueue (if installed)",
+          "showTitle": true,
+          "collapse": true
+        },
+        {
+          "id": 43,
+          "type": "graph",
+          "title": "[K1] Pending workloads by ClusterQueue",
+          "description": "[K1] Workloads waiting in Kueue by ClusterQueue and status (active = ready to be admitted, inadmissible = insufficient quota). Empty if Kueue is not installed. See doc/pipeline-pod-latency.md#k1-pending-workloads-by-clusterqueue.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (cluster_queue, status) (kueue_pending_workloads)",
+              "legendFormat": "{{cluster_queue}} {{status}}"
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "type": "graph",
+          "title": "[K2] Admission wait p95 (s)",
+          "description": "[K2] 95th percentile of the time workloads wait in Kueue before admission, by ClusterQueue. Empty if Kueue is not installed. See doc/pipeline-pod-latency.md#k2-admission-wait-p95-s.",
+          "span": 6,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "s"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, max by (le, cluster_queue) (rate(kueue_admission_wait_time_seconds_bucket[$__interval])))",
+              "legendFormat": "{{cluster_queue}}"
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "type": "singlestat",
+          "title": "[K3] Run pods with a Kueue queue label",
+          "description": "[K3] Pods of the selected PipelineRun carrying a Kueue queue-name label (0 if Kueue is not used for this run). Pods without the label bypass Kueue gating. Sampled every 60 s: precision about +/- 2 min; sub-minute pods may be missing. See doc/pipeline-pod-latency.md#k3-run-pods-with-a-kueue-queue-label.",
+          "span": 3,
+          "format": "short",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(max by (namespace, pod) (max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=\"$pipelinerun\", label_tekton_dev_pipeline_run!=\"\", label_kueue_x_k8s_io_queue_name!=\"\"}[$__range]))) or vector(0)"
+            }
+          ]
+        }
+      ]
+    }

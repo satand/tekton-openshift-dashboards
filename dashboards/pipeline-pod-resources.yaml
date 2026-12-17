@@ -1,0 +1,391 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tekton-pod-resources-monitoring
+  namespace: openshift-config-managed
+  labels:
+    console.openshift.io/dashboard: "true"
+data:
+  tekton-resources.json: |
+    {
+      "schemaVersion": 30,
+      "title": "Tekton Pod Resource Monitoring",
+      "templating": {
+        "list": [
+          {
+            "name": "namespace",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(kube_pod_labels{label_tekton_dev_pipeline_run!=\"\"}, namespace)",
+            "definition": "label_values(kube_pod_labels{label_tekton_dev_pipeline_run!=\"\"}, namespace)",
+            "label": "Namespace",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1
+          },
+          {
+            "name": "pipelinerun",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__interval]), label_tekton_dev_pipeline_run)",
+            "definition": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run!=\"\"}[$__interval]), label_tekton_dev_pipeline_run)",
+            "label": "PipelineRun",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1,
+            "includeAll": true,
+            "multi": true
+          },
+          {
+            "name": "pod",
+            "type": "query",
+            "datasource": "prometheus",
+            "query": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\"}[$__interval]), pod)",
+            "definition": "label_values(max_over_time(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\"}[$__interval]), pod)",
+            "label": "Pod (optional)",
+            "hide": 0,
+            "refresh": 2,
+            "sort": 1,
+            "includeAll": true,
+            "multi": true
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "row",
+          "title": "L · Pod lifecycle (60 s samples)",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 2,
+          "type": "graph",
+          "title": "[L1] Pod Lifecycle",
+          "description": "[L1] Number of pods of the selected PipelineRuns in each phase, by Tekton task (label tekton.dev/task, else tekton.dev/pipelineTask). Succeeded and Failed pods are counted until they are deleted. Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#l1-pod-lifecycle.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count by (task_name) ((kube_pod_status_phase{namespace=\"$namespace\", pod=~\"$pod\", phase=\"Pending\"} == 1) * on(namespace, pod) group_left(task_name) max by (namespace, pod, task_name) (label_replace(label_replace(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}, \"task_name\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\"), \"task_name\", \"$1\", \"label_tekton_dev_task\", \"(.+)\")))",
+              "legendFormat": "Pending - {{task_name}}"
+            },
+            {
+              "refId": "B",
+              "expr": "count by (task_name) ((kube_pod_status_phase{namespace=\"$namespace\", pod=~\"$pod\", phase=\"Running\"} == 1) * on(namespace, pod) group_left(task_name) max by (namespace, pod, task_name) (label_replace(label_replace(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}, \"task_name\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\"), \"task_name\", \"$1\", \"label_tekton_dev_task\", \"(.+)\")))",
+              "legendFormat": "Running - {{task_name}}"
+            },
+            {
+              "refId": "C",
+              "expr": "count by (task_name) ((kube_pod_status_phase{namespace=\"$namespace\", pod=~\"$pod\", phase=\"Succeeded\"} == 1) * on(namespace, pod) group_left(task_name) max by (namespace, pod, task_name) (label_replace(label_replace(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}, \"task_name\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\"), \"task_name\", \"$1\", \"label_tekton_dev_task\", \"(.+)\")))",
+              "legendFormat": "Succeeded - {{task_name}}"
+            },
+            {
+              "refId": "D",
+              "expr": "count by (task_name) ((kube_pod_status_phase{namespace=\"$namespace\", pod=~\"$pod\", phase=\"Failed\"} == 1) * on(namespace, pod) group_left(task_name) max by (namespace, pod, task_name) (label_replace(label_replace(kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}, \"task_name\", \"$1\", \"label_tekton_dev_pipeline_task\", \"(.*)\"), \"task_name\", \"$1\", \"label_tekton_dev_task\", \"(.+)\")))",
+              "legendFormat": "Failed - {{task_name}}"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "row",
+          "title": "C · CPU (5 min rates)",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 4,
+          "type": "graph",
+          "title": "[C1] CPU Usage vs Request",
+          "description": "[C1] CPU usage of the pod as a percentage of its CPU request (all containers). Above 100% the pod uses more than it requested, borrowing spare node CPU. Pods without a CPU request are excluded. 5-minute rate: smoothed, short pods are under-represented. See doc/pipeline-pod-resources.md#c1-cpu-usage-vs-request.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m]) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}) / sum by (pod) ((kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"$pod\", resource=\"cpu\"} > 0) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "graph",
+          "title": "[C2] CPU Usage vs Limit (worst container)",
+          "description": "[C2] Highest ratio, among the containers of the pod that have a CPU limit, of CPU usage to that container's limit. Close to 100% the container is at its cap and gets throttled. Containers without a CPU limit are ignored. 5-minute rate: smoothed, short pods are under-represented. See doc/pipeline-pod-resources.md#c2-cpu-usage-vs-limit-worst-container.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (pod) (sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m])) / on(namespace, pod, container) max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"$pod\", resource=\"cpu\"} > 0) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "graph",
+          "title": "[C3] CPU Throttling",
+          "description": "[C3] Share of CFS periods (about 100 ms each) in which the containers of the pod hit their CPU quota and were paused. Only containers with a CPU limit can be throttled. It tells how often, not how much time is lost (see C4). 5-minute rate: smoothed, short pods are under-represented. See doc/pipeline-pod-resources.md#c3-cpu-throttling.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (increase(container_cpu_cfs_throttled_periods_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m]) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}) / sum by (pod) (increase(container_cpu_cfs_periods_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m]) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "graph",
+          "title": "[C4] CPU Throttled Time (cores)",
+          "description": "[C4] CPU-seconds per second the containers of the pod spent throttled, accumulated across CPUs. Limit (C6) plus throttled time estimates the CPU demand (C5); it is an upper bound. 5-minute rate: smoothed, short pods are under-represented. See doc/pipeline-pod-resources.md#c4-cpu-throttled-time-cores.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (rate(container_cpu_cfs_throttled_seconds_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m]) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "graph",
+          "title": "[C5] CPU Estimated Demand (cores)",
+          "description": "[C5] Estimated CPU demand of the pod: sum of the CPU limits plus throttled time. Upper bound of the CPU limit needed to remove throttling. Pods without CPU limits are excluded. 5-minute rate: smoothed, short pods are under-represented. See doc/pipeline-pod-resources.md#c5-cpu-estimated-demand-cores.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) ((kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"$pod\", resource=\"cpu\"} > 0) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}) + sum by (pod) (rate(container_cpu_cfs_throttled_seconds_total{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}[5m]) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "graph",
+          "title": "[C6] CPU Limit (cores)",
+          "description": "[C6] Sum of the CPU limits of the containers of the pod. Each container is capped by its own limit. Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#c6-cpu-limit-cores.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"$pod\", resource=\"cpu\"} and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "graph",
+          "title": "[C7] CPU Request (cores)",
+          "description": "[C7] Sum of the CPU requests of the containers of the pod: what the scheduler reserves for the whole life of the pod (steps run one at a time, but every step container reserves its request). Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#c7-cpu-request-cores.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"$pod\", resource=\"cpu\"} and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "row",
+          "title": "M · Memory",
+          "showTitle": true,
+          "collapse": false
+        },
+        {
+          "id": 12,
+          "type": "graph",
+          "title": "[M1] Memory Usage vs Request",
+          "description": "[M1] Working-set memory of the pod as a percentage of its memory request (all containers). Consistently below 50% suggests over-provisioning; above 100% the pod uses more than it reserved. Pods without a memory request are excluded. See doc/pipeline-pod-resources.md#m1-memory-usage-vs-request.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"} and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"}) / sum by (pod) ((kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"$pod\", resource=\"memory\"} > 0) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "type": "graph",
+          "title": "[M2] Memory Usage vs Limit (worst container)",
+          "description": "[M2] Highest ratio, among the containers of the pod that have a memory limit, of working-set memory to that container's limit. Approaching 100% the container is at risk of being OOM-killed. Containers without a memory limit are ignored. See doc/pipeline-pod-resources.md#m2-memory-usage-vs-limit-worst-container.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "percentunit"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (pod) (sum by (namespace, pod, container) (container_memory_working_set_bytes{namespace=\"$namespace\", pod=~\"$pod\", container!=\"\"}) / on(namespace, pod, container) max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"$pod\", resource=\"memory\"} > 0) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "type": "graph",
+          "title": "[M3] OOM Kill",
+          "description": "[M3] Number of containers of the pod terminated with reason OOMKilled (current or last termination). Above 0 a container exceeded its memory limit. Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#m3-oom-kill.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "short"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (max by (namespace, pod, container) (kube_pod_container_status_terminated_reason{namespace=\"$namespace\", pod=~\"$pod\", reason=\"OOMKilled\"} == 1 or kube_pod_container_status_last_terminated_reason{namespace=\"$namespace\", pod=~\"$pod\", reason=\"OOMKilled\"} == 1) and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "type": "graph",
+          "title": "[M4] Memory Limit",
+          "description": "[M4] Sum of the memory limits of the containers of the pod. Each container is limited by its own value. Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#m4-memory-limit.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "bytes"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"$pod\", resource=\"memory\"} and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "type": "graph",
+          "title": "[M5] Memory Request",
+          "description": "[M5] Sum of the memory requests of the containers of the pod: what the scheduler reserves on the node. Precision: sampled every 60 s by kube-state-metrics, so pods living less than about a minute may be missing. See doc/pipeline-pod-resources.md#m5-memory-request.",
+          "span": 12,
+          "stack": false,
+          "yaxes": [
+            {
+              "format": "bytes"
+            },
+            {
+              "format": "short"
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (pod) (kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"$pod\", resource=\"memory\"} and on(namespace, pod) kube_pod_labels{namespace=\"$namespace\", label_tekton_dev_pipeline_run=~\"$pipelinerun\", pod=~\"$pod\"})",
+              "legendFormat": "{{pod}}"
+            }
+          ]
+        }
+      ]
+    }
